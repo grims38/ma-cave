@@ -101,6 +101,60 @@ export async function analyzeLabel(base64Jpeg) {
   }
 }
 
+const PAIR_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['picks', 'advice'],
+  properties: {
+    picks: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['bottle_id', 'reason', 'serving'],
+        properties: {
+          bottle_id: { type: 'string' },
+          reason: { type: 'string' },
+          serving: { type: 'string' },
+        },
+      },
+    },
+    advice: { type: 'string' },
+  },
+};
+
+// wines : [{ id, vin, producteur, millesime, couleur, appellation, region, cepages, a_boire, quantite, emplacement }]
+export async function suggestPairing(dish, wines) {
+  const year = new Date().getFullYear();
+  const prompt = `Tu es sommelier. Nous sommes en ${year}. Voici ce que je vais manger :
+"""${dish}"""
+
+Voici les vins disponibles dans ma cave (JSON) :
+${JSON.stringify(wines)}
+
+Choisis jusqu'à 3 bouteilles de CETTE liste, de la meilleure à la moins bonne, pour accompagner ce repas.
+Tiens compte de l'accord avec le plat, mais aussi de la maturité (privilégie un vin dans sa fenêtre de dégustation ou qui arrive en fin de garde plutôt qu'un vin trop jeune).
+- bottle_id : l'id exact du vin dans la liste.
+- reason : 1 à 2 phrases en français, concrètes, sur pourquoi cet accord fonctionne.
+- serving : conseil de service court (température, carafe ou non, quand l'ouvrir).
+- advice : une phrase. Si aucun vin de la cave ne convient vraiment, dis-le et indique quel type de vin serait idéal ; sinon un conseil utile pour le repas.
+Ne propose jamais un vin qui n'est pas dans la liste.`;
+  try {
+    const res = await call({
+      model: settings.model,
+      max_tokens: 8000,
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: PAIR_SCHEMA } },
+      messages: [{ role: 'user', content: prompt }],
+    });
+    if (res.stop_reason === 'refusal') throw new Error('Claude n’a pas pu répondre à cette demande.');
+    if (res.stop_reason === 'max_tokens') throw new Error('Réponse incomplète, réessaie.');
+    const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
+    return JSON.parse(text);
+  } catch (e) {
+    throw new Error(friendly(e));
+  }
+}
+
 export async function testKey() {
   try {
     const res = await call({ model: settings.model, max_tokens: 300, output_config: { effort: 'low' }, messages: [{ role: 'user', content: 'Réponds juste : OK' }] });

@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { settings, saveSettings, status } from './store.js';
-import { analyzeLabel, testKey, MODELS } from './claude.js';
+import { analyzeLabel, testKey, suggestPairing, MODELS } from './claude.js';
 
 /* ================= constantes & utilitaires ================= */
 const COLORS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', effervescent: 'Effervescent', liquoreux: 'Liquoreux', autre: 'Autre' };
@@ -31,6 +31,7 @@ const icon = {
   star: '<svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.5 6.7 19.4l1.2-6L3.4 9.3l6-.7z"/></svg>',
   close: '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
   plus: '<svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
+  fork: '<svg viewBox="0 0 24 24"><path d="M7 3v8a2 2 0 0 0 2 2v8M11 3v8a2 2 0 0 1-2 2M9 3v6"/><path d="M17 21V3c-2 1-3 4-3 8h3"/></svg>',
   cloud: '<svg viewBox="0 0 24 24"><path d="M7 18a5 5 0 1 1 1-9.9A6 6 0 0 1 19 10a4 4 0 0 1-1 8z"/></svg>',
 };
 
@@ -166,6 +167,7 @@ views.cave = {
       <div class="stats">
         ${[['all', 'Toutes'], ['gauche', 'Gauche'], ['droite', 'Droite']].map(([k, l]) => `<button class="stat ${st.cave.cellar === k ? 'on' : ''}" data-act="cellar" data-v="${k}"><b>${n[k]}</b><span>${l}</span></button>`).join('')}
       </div>
+      ${all.length ? `<button class="pair-cta" data-act="pair"><span class="ic">${icon.fork}</span><span><b>Qu\u2019est-ce qu\u2019on mange ?</b><span>Claude choisit la meilleure bouteille de ta cave</span></span></button>` : ''}
       ${searchBox('cave', 'Rechercher un vin, une région, un cépage…')}
       <div class="chips"><span class="chip-label">Trier</span>${chip('groupBy', 'shelf', 'Par étagère')}${chip('groupBy', 'vintage', 'Millésime')}${chip('groupBy', 'region', 'Région')}${chip('groupBy', 'color', 'Couleur')}${chip('groupBy', 'apogee', 'À boire')}</div>
       <div class="chips"><span class="chip-label">Couleur</span>${chip('color', 'all', 'Toutes')}${Object.entries(COLORS).filter(([k]) => all.some(b => b.color === k)).map(([k, l]) => chip('color', k, l)).join('')}</div>
@@ -549,10 +551,60 @@ function exitForm(id) {
     <div class="btns"><button class="btn" data-act="save-exit">Valider</button></div>` });
 }
 
+/* ---- accord mets-vin ---- */
+const P = { dish: '', busy: false, result: null };
+const DISH_IDEAS = ['Côte de bœuf', 'Poisson grillé', 'Raclette', 'Sushis', 'Plateau de fromages', 'Poulet rôti', 'Curry', 'Dessert au chocolat'];
+function openPair() {
+  openSheet({ render: () => {
+    const groups = new Map(aggregate(store.bottles().filter(b => b.status === 'cave')).map(g => [g.ids[0], g]));
+    let res = '';
+    if (P.busy) res = `<div class="empty" style="padding:30px 10px"><span class="spinner"></span> Claude parcourt ta cave…</div>`;
+    else if (P.result) {
+      const picks = (P.result.picks || []).filter(p => groups.has(p.bottle_id)).slice(0, 3);
+      res = `<div class="section-t">${picks.length ? 'Les meilleurs choix dans ta cave' : 'Aucune bouteille idéale'}</div>
+        ${picks.map((p, i) => `<div class="pick">
+          <div class="pick-n">${i === 0 ? '★ Mon choix' : 'Option ' + (i + 1)}</div>
+          ${caveCard(groups.get(p.bottle_id))}
+          <p class="pick-why">${esc(p.reason)}</p>
+          ${p.serving ? `<p class="pick-serve">🌡️ ${esc(p.serving)}</p>` : ''}
+        </div>`).join('')}
+        ${P.result.advice ? `<div class="ai-note" style="margin-top:12px">${esc(P.result.advice)}</div>` : ''}`;
+    }
+    return `${sheetHead('Que boire avec ça ?', 'Décris ton repas, Claude choisit dans ta cave.')}
+      <div class="field"><textarea class="input" data-p="dish" placeholder="Ex. : magret de canard aux cerises, purée de céleri" ${P.busy ? 'disabled' : ''}>${esc(P.dish)}</textarea></div>
+      <div class="colors" style="margin-bottom:14px">${DISH_IDEAS.map(d => `<button type="button" data-act="pair-idea" data-v="${esc(d)}">${esc(d)}</button>`).join('')}</div>
+      <button class="btn" data-act="pair-go" ${P.busy ? 'disabled' : ''}>${icon.fork} Trouver la bouteille</button>
+      ${res}`;
+  } });
+}
+async function runPair() {
+  const dish = P.dish.trim();
+  if (!dish) { toast('Décris ce que tu vas manger'); return; }
+  if (!settings.apiKey) { toast('Ajoute ta clé API Claude dans Réglages'); return; }
+  const groups = aggregate(store.bottles().filter(b => b.status === 'cave'));
+  if (!groups.length) { toast('Ta cave est vide'); return; }
+  const wines = groups.map(g => {
+    const b = g.rep;
+    return {
+      id: g.ids[0], vin: b.name || null, producteur: b.producer || null, millesime: b.vintage || null,
+      couleur: COLORS[b.color] || null, appellation: b.appellation || null, region: [b.region, b.country].filter(Boolean).join(', ') || null,
+      cepages: b.grapes || null, a_boire: b.drinkFrom || b.drinkUntil ? `${b.drinkFrom || '?'}-${b.drinkUntil || '?'}` : null,
+      quantite: g.ids.length, notes: b.notes || null,
+    };
+  });
+  P.busy = true; P.result = null; renderSheet();
+  try { P.result = await suggestPairing(dish, wines); }
+  catch (e) { toast(e.message); }
+  finally { P.busy = false; if (sheet) renderSheet(); }
+}
+
 /* ================= actions ================= */
 async function guard(fn) { try { await fn(); } catch (e) { toast(e.message || String(e)); } }
 const actions = {
   close: closeSheet,
+  pair: () => openPair(),
+  'pair-idea': el => { P.dish = P.dish.trim() ? P.dish.trim() + ', ' + el.dataset.v.toLowerCase() : el.dataset.v; P.result = null; renderSheet(); },
+  'pair-go': () => runPair(),
   tab: el => switchTab(el.dataset.v),
   'add-cave': () => bottleForm('cave', st.cave.cellar !== 'all' ? { cellar: st.cave.cellar } : {}),
   'add-degust': () => bottleForm('degust'),
@@ -687,7 +739,8 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('input', e => {
   const t = e.target;
-  if (t.dataset.f && F) F[t.dataset.f] = t.value;
+  if (t.dataset.p) P[t.dataset.p] = t.value;
+  else if (t.dataset.f && F) F[t.dataset.f] = t.value;
   else if (t.dataset.q) { st[t.dataset.q].q = t.value; renderResults(); }
   else if (t.dataset.stepInput) {
     const k = t.dataset.stepInput;

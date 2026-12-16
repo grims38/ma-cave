@@ -6,6 +6,7 @@ Application mobile (web-app installable) pour ranger sa cave à vin :
 - **Ajout par scan** : on photographie l'étiquette, Claude remplit la fiche (vin, producteur, millésime, appellation, région, cépages, fenêtre de dégustation). On indique la cave, l'étagère, une précision et le nombre de bouteilles.
 - **Sortie de cave** : on dit si la bouteille a été bue (note, occasion, commentaires) ou non (offerte, vendue, cassée…).
 - **Bues** : historique des bouteilles bues, par mois, avec statistiques. Option pour y inclure les dégustations.
+- **Qu'est-ce qu'on mange ?** : on décrit son repas, Claude choisit les 3 meilleures bouteilles de la cave (accord + maturité) avec un conseil de service.
 - **Dégustations** : vins bus ailleurs, sans les ajouter à la cave. Bouton « J'en achète » pour les ajouter à la cave ensuite.
 - **Cloud & partage** : la cave est stockée dans Supabase. Elle est la même sur tous tes appareils, les changements arrivent en direct, et l'app marche hors-ligne (synchro au retour du réseau). On partage une cave avec un code d'invitation.
 
