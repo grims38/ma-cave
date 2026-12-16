@@ -284,3 +284,19 @@ textarea.input { min-height: 80px; resize: vertical; }
 .pick-n { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 0 6px 2px; }
 .pick-why { margin: 8px 2px 0; font-size: 14px; }
 .pick-serve { margin: 4px 2px 0; font-size: 13px; color: var(--muted); }
+
+/* Emplacements */
+.chip .cnt { opacity: .55; font-weight: 500; margin-left: 2px; }
+.chip.dim { opacity: .45; }
+.shelf-pick { display: flex; flex-wrap: wrap; gap: 6px; }
+.shelf-pick button {
+  min-width: 42px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--card);
+  color: var(--muted); font-weight: 600;
+}
+.shelf-pick button.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+.unit { border-bottom: 1px solid var(--line); padding: 0 0 12px; margin-bottom: 12px; }
+.unit-row { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.unit-row > span { color: var(--muted); font-size: 13px; flex: none; }
+.unit-row .stepper { flex: 1; }
+.unit-n { color: var(--faint); font-size: 12px; margin-top: 6px; }
+.btn.ghost svg { width: 18px; height: 18px; }

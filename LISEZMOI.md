@@ -2,8 +2,8 @@
 
 Application mobile (web-app installable) pour ranger sa cave à vin :
 
-- **Ma cave** : toutes les bouteilles, avec le plan des 2 caves (gauche / droite) étagère par étagère. Tri par étagère, millésime, région, couleur ou « à boire » (fenêtre de garde). Recherche.
-- **Ajout par scan** : on photographie l'étiquette, Claude remplit la fiche (vin, producteur, millésime, appellation, région, cépages, fenêtre de dégustation). On indique la cave, l'étagère, une précision et le nombre de bouteilles.
+- **Ma cave** : toutes les bouteilles, filtrables par emplacement (caves, cellier, casiers… configurables dans Réglages, partagés entre appareils), étagère et couleur. Tri par emplacement, millésime, région, couleur ou « à boire ». Recherche.
+- **Ajout par scan** : on photographie l'étiquette, Claude remplit la fiche (vin, producteur, millésime, appellation, région, cépages, fenêtre de dégustation). On indique l'emplacement, l'étagère, une précision et le nombre de bouteilles.
 - **Sortie de cave** : on dit si la bouteille a été bue (note, occasion, commentaires) ou non (offerte, vendue, cassée…).
 - **Bues** : historique des bouteilles bues, par mois, avec statistiques. Option pour y inclure les dégustations.
 - **Qu'est-ce qu'on mange ?** : on décrit son repas, Claude choisit les 3 meilleures bouteilles de la cave (accord + maturité) avec un conseil de service.

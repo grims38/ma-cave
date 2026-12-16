@@ -75,7 +75,22 @@ export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().t
 /* ---------- API bouteilles ---------- */
 export function bottles() {
   const c = currentCaveId();
-  return [...all.values()].filter(b => b.caveId === c && !b.deleted);
+  return [...all.values()].filter(b => b.caveId === c && !b.deleted && b.status !== 'layout');
+}
+
+/* ---------- emplacements (caves physiques + étagères), partagés avec la cave ---------- */
+const layoutId = () => 'layout-' + currentCaveId();
+export function layout() {
+  const r = all.get(layoutId());
+  if (r && !r.deleted && Array.isArray(r.units) && r.units.length) return r.units;
+  return [
+    { id: 'gauche', name: 'Cave de gauche', shelves: settings.shelves.gauche || 8 },
+    { id: 'droite', name: 'Cave de droite', shelves: settings.shelves.droite || 8 },
+  ];
+}
+export async function saveLayout(units) {
+  const cur = all.get(layoutId());
+  await save({ ...(cur || {}), id: layoutId(), status: 'layout', units });
 }
 export function get(id) { return all.get(id); }
 
@@ -105,7 +120,7 @@ export async function remove(ids) {
 }
 export async function importBottles(list) {
   const c = currentCaveId();
-  await save(list.map(b => ({ ...b, caveId: c, _dirty: undefined })));
+  await save(list.filter(b => b.status !== 'layout').map(b => ({ ...b, caveId: c, _dirty: undefined })));
 }
 
 /* ---------- cloud ---------- */
@@ -164,7 +179,7 @@ export async function selectCave(id) {
   saveSettings({ caveId: status.cave?.id || '' });
   if (status.cave) {
     // Les bouteilles créées avant la connexion rejoignent la cave cloud
-    const orphans = [...all.values()].filter(b => b.caveId === LOCAL && !b.deleted);
+    const orphans = [...all.values()].filter(b => b.caveId === LOCAL && !b.deleted && b.status !== 'layout');
     if (orphans.length) {
       const moved = orphans.map(b => ({ ...b, caveId: status.cave.id, _dirty: true }));
       moved.forEach(b => all.set(b.id, b));

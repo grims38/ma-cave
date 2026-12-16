@@ -4,8 +4,10 @@ import { analyzeLabel, testKey, suggestPairing, MODELS } from './claude.js';
 
 /* ================= constantes & utilitaires ================= */
 const COLORS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', effervescent: 'Effervescent', liquoreux: 'Liquoreux', autre: 'Autre' };
-const CELLARS = { gauche: 'Cave de gauche', droite: 'Cave de droite' };
-const SHORT = { gauche: 'Gauche', droite: 'Droite' };
+const units = () => store.layout();
+const unitOf = id => units().find(u => u.id === id);
+const unitName = id => unitOf(id)?.name || ({ gauche: 'Cave de gauche', droite: 'Cave de droite' }[id]) || 'Emplacement supprimé';
+const locLabel = (b, sep = ' · ') => b.cellar ? unitName(b.cellar) + (b.shelf ? sep + 'étagère ' + b.shelf : '') : '';
 const REASONS = { offerte: 'Offerte', vendue: 'Vendue', cassee: 'Cassée / bouchonnée', autre: 'Autre' };
 const YEAR = new Date().getFullYear();
 
@@ -57,7 +59,7 @@ function thumb(b) {
 }
 function locTags(b) {
   const t = [];
-  if (b.cellar) t.push(`<span class="tag">${SHORT[b.cellar]}${b.shelf ? ' · ét. ' + esc(b.shelf) : ''}</span>`);
+  if (b.cellar) t.push(`<span class="tag">${esc(unitName(b.cellar))}${b.shelf ? ' · ét. ' + esc(b.shelf) : ''}</span>`);
   if (b.position) t.push(`<span class="tag">${esc(b.position)}</span>`);
   return t.join('');
 }
@@ -125,7 +127,10 @@ function bucketize(groups, by) {
   const add = (k, g, order) => { if (!m.has(k)) m.set(k, { items: [], order }); m.get(k).items.push(g); };
   for (const g of groups) {
     const b = g.rep;
-    if (by === 'shelf') add(b.cellar ? `${CELLARS[b.cellar]} · ${b.shelf ? 'Étagère ' + b.shelf : 'sans étagère'}` : 'Emplacement à définir', g, `${{ gauche: 0, droite: 1 }[b.cellar] ?? 9}-${String(b.shelf || 99).padStart(3, '0')}`);
+    if (by === 'shelf') {
+      const ui = units().findIndex(u => u.id === b.cellar);
+      add(b.cellar ? `${unitName(b.cellar)} · ${b.shelf ? 'étagère ' + b.shelf : 'sans étagère'}` : 'Emplacement à définir', g, `${String(ui < 0 ? 999 : ui).padStart(3, '0')}-${String(b.shelf || 999).padStart(3, '0')}`);
+    }
     else if (by === 'vintage') add(b.vintage ? String(b.vintage) : 'Non millésimé', g, b.vintage ? String(9999 - b.vintage) : 'zzzz');
     else if (by === 'region') add(b.region || b.country || 'Région inconnue', g, b.region || b.country ? norm(b.region || b.country) : 'zzz');
     else if (by === 'color') add(COLORS[b.color] || 'Autre', g, String(Object.keys(COLORS).indexOf(b.color || 'autre')));
@@ -141,47 +146,53 @@ function bucketize(groups, by) {
   return [...m.entries()].sort((a, b) => a[1].order.localeCompare(b[1].order))
     .map(([k, v]) => { const n = v.items.reduce((s, g) => s + g.ids.length, 0); return [k, v.items.sort(sortIn), plural(n, 'bouteille')]; });
 }
-function shelfMap(all) {
-  const cellars = st.cave.cellar === 'all' ? ['gauche', 'droite'] : [st.cave.cellar];
-  return `<div class="cellars" style="${cellars.length === 1 ? 'grid-template-columns:1fr' : ''}">${cellars.map(c => {
-    const inC = all.filter(b => b.cellar === c);
-    const max = Math.max(settings.shelves[c] || 0, ...inC.map(b => +b.shelf || 0));
-    const rows = [];
-    for (let n = 1; n <= max; n++) {
-      const items = inC.filter(b => +b.shelf === n);
-      const on = st.cave.shelf === `${c}:${n}`;
-      const dots = items.slice(0, 16).map(b => `<i class="c-${b.color || 'autre'}"></i>`).join('') + (items.length > 16 ? `<em>+${items.length - 16}</em>` : '');
-      rows.push(`<button class="shelf ${on ? 'on' : ''}" data-act="shelf" data-v="${c}:${n}"><span class="n">${n}</span><span class="b">${dots}</span></button>`);
-    }
-    return `<div class="cellar"><h3>${SHORT[c]} <span>${plural(inC.length, 'bout.', 'bout.')}</span></h3>${rows.join('')}</div>`;
-  }).join('')}</div>`;
-}
 const views = {};
+const inWindow = b => (b.drinkUntil && b.drinkUntil < YEAR) || ((b.drinkFrom || b.drinkUntil) && (!b.drinkFrom || b.drinkFrom <= YEAR) && (!b.drinkUntil || b.drinkUntil >= YEAR));
 views.cave = {
   shell() {
     const all = store.bottles().filter(b => b.status === 'cave');
-    const n = { all: all.length, gauche: all.filter(b => b.cellar === 'gauche').length, droite: all.filter(b => b.cellar === 'droite').length };
+    const c = st.cave;
+    if (c.cellar !== 'all' && !unitOf(c.cellar) && !all.some(b => b.cellar === c.cellar)) { c.cellar = 'all'; c.shelf = ''; }
     const refs = aggregate(all).length;
+    const ready = all.filter(inWindow).length;
     const chip = (k, v, l) => `<button class="chip ${st.cave[k] === v ? 'on' : ''}" data-act="set" data-k="cave.${k}" data-v="${v}">${l}</button>`;
-    return `<header class="head"><div><h1>Ma cave</h1><div class="sub">${plural(n.all, 'bouteille')} · ${plural(refs, 'référence')}</div></div>${syncBadge()}</header>
+    const count = (n) => n ? ` <span class="cnt">${n}</span>` : '';
+    // emplacements : ceux définis + ceux encore utilisés par des bouteilles
+    const ids = [...units().map(u => u.id), ...new Set(all.map(b => b.cellar).filter(id => id && !unitOf(id)))];
+    const locChips = ids.map(id => `<button class="chip ${c.cellar === id ? 'on' : ''}" data-act="cellar" data-v="${esc(id)}">${esc(unitName(id))}${count(all.filter(b => b.cellar === id).length)}</button>`).join('');
+    let shelfChips = '';
+    if (c.cellar !== 'all') {
+      const inC = all.filter(b => b.cellar === c.cellar);
+      const max = Math.max(unitOf(c.cellar)?.shelves || 0, ...inC.map(b => +b.shelf || 0));
+      const nos = inC.filter(b => !b.shelf).length;
+      shelfChips = `<div class="chips"><span class="chip-label">Étagère</span>
+        <button class="chip ${!c.shelf ? 'on' : ''}" data-act="shelf" data-v="">Toutes</button>
+        ${Array.from({ length: max }, (_, i) => i + 1).map(n => { const k = inC.filter(b => +b.shelf === n).length; return `<button class="chip ${c.shelf === String(n) ? 'on' : ''} ${k ? '' : 'dim'}" data-act="shelf" data-v="${n}">${n}${count(k)}</button>`; }).join('')}
+        ${nos ? `<button class="chip ${c.shelf === '0' ? 'on' : ''}" data-act="shelf" data-v="0">Sans étagère${count(nos)}</button>` : ''}</div>`;
+    }
+    return `<header class="head"><div><h1>Ma cave</h1><div class="sub">${store.status.cave ? esc(store.status.cave.name) : 'Sur cet appareil'}</div></div>${syncBadge()}</header>
       <div class="stats">
-        ${[['all', 'Toutes'], ['gauche', 'Gauche'], ['droite', 'Droite']].map(([k, l]) => `<button class="stat ${st.cave.cellar === k ? 'on' : ''}" data-act="cellar" data-v="${k}"><b>${n[k]}</b><span>${l}</span></button>`).join('')}
+        <div class="stat"><b>${all.length}</b><span>Bouteilles</span></div>
+        <div class="stat"><b>${refs}</b><span>Références</span></div>
+        <button class="stat ${c.groupBy === 'apogee' ? 'on' : ''}" data-act="set" data-k="cave.groupBy" data-v="apogee"><b>${ready}</b><span>À boire</span></button>
       </div>
-      ${all.length ? `<button class="pair-cta" data-act="pair"><span class="ic">${icon.fork}</span><span><b>Qu\u2019est-ce qu\u2019on mange ?</b><span>Claude choisit la meilleure bouteille de ta cave</span></span></button>` : ''}
+      ${all.length ? `<button class="pair-cta" data-act="pair"><span class="ic">${icon.fork}</span><span><b>Qu’est-ce qu’on mange ?</b><span>Claude choisit la meilleure bouteille de ta cave</span></span></button>` : ''}
       ${searchBox('cave', 'Rechercher un vin, une région, un cépage…')}
-      <div class="chips"><span class="chip-label">Trier</span>${chip('groupBy', 'shelf', 'Par étagère')}${chip('groupBy', 'vintage', 'Millésime')}${chip('groupBy', 'region', 'Région')}${chip('groupBy', 'color', 'Couleur')}${chip('groupBy', 'apogee', 'À boire')}</div>
+      <div class="chips"><span class="chip-label">Où</span><button class="chip ${c.cellar === 'all' ? 'on' : ''}" data-act="cellar" data-v="all">Partout${count(all.length)}</button>${locChips}</div>
+      ${shelfChips}
       <div class="chips"><span class="chip-label">Couleur</span>${chip('color', 'all', 'Toutes')}${Object.entries(COLORS).filter(([k]) => all.some(b => b.color === k)).map(([k, l]) => chip('color', k, l)).join('')}</div>
-      ${st.cave.groupBy === 'shelf' && all.length ? shelfMap(all) : ''}
+      <div class="chips"><span class="chip-label">Trier</span>${chip('groupBy', 'shelf', 'Emplacement')}${chip('groupBy', 'vintage', 'Millésime')}${chip('groupBy', 'region', 'Région')}${chip('groupBy', 'color', 'Couleur')}${chip('groupBy', 'apogee', 'À boire')}</div>
       <div id="results"></div>`;
   },
   results() {
     const all = store.bottles().filter(b => b.status === 'cave');
     if (!all.length) return empty(icon.box, 'Ta cave est vide', 'Ajoute ta première bouteille en scannant son étiquette.', `<div class="btns"><button class="btn" data-act="add-cave">${icon.camera} Ajouter une bouteille</button></div>`);
     const c = st.cave;
-    const list = all.filter(b => (c.cellar === 'all' || b.cellar === c.cellar) && (!c.shelf || `${b.cellar}:${b.shelf}` === c.shelf) && (c.color === 'all' || b.color === c.color) && matches(b, c.q));
-    const filt = c.shelf ? `<div class="chips"><button class="chip on" data-act="shelf" data-v="${c.shelf}">${SHORT[c.shelf.split(':')[0]]} · étagère ${c.shelf.split(':')[1]} ✕</button></div>` : '';
-    if (!list.length) return filt + empty(icon.search, 'Aucune bouteille', 'Rien ne correspond à ces filtres.');
-    return filt + bucketList(bucketize(aggregate(list), c.groupBy), caveCard);
+    const list = all.filter(b => (c.cellar === 'all' || b.cellar === c.cellar)
+      && (!c.shelf || (c.shelf === '0' ? !b.shelf : String(b.shelf) === c.shelf))
+      && (c.color === 'all' || b.color === c.color) && matches(b, c.q));
+    if (!list.length) return empty(icon.search, 'Aucune bouteille', 'Rien ne correspond à ces filtres.');
+    return bucketList(bucketize(aggregate(list), c.groupBy), caveCard);
   },
 };
 
@@ -285,7 +296,6 @@ views.reglages = {
         <div class="btns two"><button class="btn ghost" data-act="sync">Synchroniser</button><button class="btn ghost" data-act="cave-new">Autre cave…</button></div>
         <div class="btns two"><button class="btn danger" data-act="cave-leave">Quitter cette cave</button><button class="btn danger" data-act="signout">Déconnexion</button></div>`;
     }
-    const shelves = c => `<div class="field"><label>${CELLARS[c]} — étagères</label>${stepper('shelf-' + c, settings.shelves[c])}</div>`;
     return `<header class="head"><div><h1>Réglages</h1></div></header>
       <div class="card"><h3>Cloud & partage</h3>${cloud}</div>
       <div class="card"><h3>Scan des étiquettes (Claude)</h3>
@@ -295,7 +305,12 @@ views.reglages = {
         <button class="btn ghost" data-act="test-key">Tester la clé</button>
         <div class="status" id="key-status"></div>
       </div>
-      <div class="card"><h3>Mes caves</h3><p>Nombre d’étagères affichées sur le plan.</p><div class="row">${shelves('gauche')}${shelves('droite')}</div></div>
+      <div class="card"><h3>Mes emplacements</h3><p>Tes caves, armoires ou casiers, et leur nombre d\u2019étagères.${store.status.cave ? ' Partagés avec tous les membres de la cave.' : ''}</p>
+        ${units().map(u => { const n = store.bottles().filter(b => b.status === 'cave' && b.cellar === u.id).length; return `<div class="unit">
+          <input class="input" data-unit-name="${esc(u.id)}" value="${esc(u.name)}" aria-label="Nom">
+          <div class="unit-row"><span>Étagères</span>${stepper('u-' + u.id, u.shelves)}<button class="icon-btn" data-act="unit-del" data-id="${esc(u.id)}" aria-label="Supprimer" ${n ? 'title="Contient des bouteilles"' : ''}>${icon.close}</button></div>
+          <div class="unit-n">${plural(n, 'bouteille')}</div></div>`; }).join('')}
+        <button class="btn ghost" data-act="unit-add">${icon.plus} Ajouter un emplacement</button></div>
       <div class="card"><h3>Sauvegarde</h3><p>Exporte toutes les bouteilles (photos comprises) dans un fichier, ou réimporte une sauvegarde.</p>
         <div class="btns two"><button class="btn ghost" data-act="export">Exporter</button><button class="btn ghost" data-act="import">Importer</button></div></div>
       <div class="card"><h3>Installer l’app</h3><p>iPhone : Safari → Partager → « Sur l’écran d’accueil ». Android : menu ⋮ → « Installer l’application ».</p></div>`;
@@ -364,7 +379,7 @@ function bottleForm(mode, base = {}, ids = null) {
     mode, ids,
     name: '', producer: '', vintage: '', color: 'rouge', appellation: '', region: '', country: '', grapes: '', photo: '', price: '',
     drinkFrom: '', drinkUntil: '', aiSummary: '',
-    cellar: 'gauche', shelf: 1, position: '', qty: 1, notes: '',
+    cellar: st.cave.cellar !== 'all' && unitOf(st.cave.cellar) ? st.cave.cellar : units()[0]?.id || '', shelf: st.cave.shelf && st.cave.shelf !== '0' ? +st.cave.shelf : 1, position: '', qty: 1, notes: '',
     tastedAt: today(), place: '', rating: 0,
     ...base,
   };
@@ -391,8 +406,9 @@ function formHtml() {
     ${field('Cépages', 'grapes', 'placeholder="Cabernet sauvignon, merlot"')}
     ${isCave ? `
       <div class="section-t">Rangement</div>
-      <div class="field"><label>Cave</label><div class="seg">${Object.entries(CELLARS).map(([k, l]) => `<button type="button" class="${F.cellar === k ? 'on' : ''}" data-act="fset" data-k="cellar" data-v="${k}">${l}</button>`).join('')}</div></div>
-      <div class="row"><div class="field"><label>Étagère</label>${stepper('f-shelf', F.shelf)}</div><div class="field"><label>${editing ? 'Bouteilles ici' : 'Nombre de bouteilles'}</label>${stepper('f-qty', F.qty)}</div></div>
+      <div class="field"><label>Emplacement</label><div class="colors">${units().map(u => `<button type="button" class="${F.cellar === u.id ? 'on' : ''}" data-act="fset" data-k="cellar" data-v="${esc(u.id)}">${esc(u.name)}</button>`).join('')}</div></div>
+      <div class="field"><label>Étagère</label><div class="shelf-pick">${Array.from({ length: Math.max(unitOf(F.cellar)?.shelves || 1, +F.shelf || 0) }, (_, i) => i + 1).map(n => `<button type="button" class="${String(F.shelf) === String(n) ? 'on' : ''}" data-act="fset" data-k="shelf" data-v="${n}">${n}</button>`).join('')}<button type="button" class="${!F.shelf ? 'on' : ''}" data-act="fset" data-k="shelf" data-v="">—</button></div></div>
+      <div class="field"><label>${editing ? 'Bouteilles à cet emplacement' : 'Nombre de bouteilles'}</label>${stepper('f-qty', F.qty)}</div>
       ${field('Précision (facultatif)', 'position', 'placeholder="Fond à gauche, 2e rang…"')}
       <div class="section-t">Garde</div>
       <div class="row">${field('À boire à partir de', 'drinkFrom', 'inputmode="numeric" placeholder="' + YEAR + '"')}${field('Jusqu’à', 'drinkUntil', 'inputmode="numeric" placeholder="' + (YEAR + 8) + '"')}</div>
@@ -417,7 +433,7 @@ async function saveBottle() {
   };
   if (!wine.name && !wine.producer) { toast('Indique au moins le nom du vin ou le producteur'); return; }
   if (F.mode === 'cave') {
-    const loc = { cellar: F.cellar, shelf: toInt(F.shelf), position: F.position.trim() };
+    const loc = { cellar: F.cellar || null, shelf: toInt(F.shelf), position: F.position.trim() };
     const qty = Math.max(1, toInt(F.qty) || 1);
     if (F.ids) {
       const existing = F.ids.map(store.get).filter(Boolean);
@@ -511,7 +527,7 @@ function detailHtml(items) {
   const ai = b.aiSummary ? `<div class="ai-note" style="margin:12px 0 0">${esc(b.aiSummary)}</div>` : '';
   if (b.status === 'cave') {
     return `${sheetHead('', '')}${hero}
-      <span class="badge gold" style="margin:0 0 12px">${plural(items.length, 'bouteille')} · ${CELLARS[b.cellar] || ''}${b.shelf ? ' · étagère ' + b.shelf : ''}</span>
+      <span class="badge gold" style="margin:0 0 12px">${plural(items.length, 'bouteille')}${b.cellar ? ' · ' + esc(locLabel(b)) : ''}</span>
       ${kv([...wineKv, ['Précision', esc(b.position), true], ['Ajoutée le', esc(fmtDate(b.addedAt))], ['Notes', esc(b.notes), true]])}${ai}
       <div class="btns"><button class="btn" data-act="exit" data-id="${items[items.length - 1].id}">Sortir une bouteille de la cave</button></div>
       <div class="btns two" style="margin-top:8px"><button class="btn ghost" data-act="edit" data-ids="${ids}">Modifier / déplacer</button><button class="btn danger" data-act="delete" data-ids="${ids}">Supprimer</button></div>`;
@@ -521,7 +537,7 @@ function detailHtml(items) {
     return `${sheetHead('', '')}${hero}
       <span class="badge ${e.drunk ? 'ok' : 'off'}" style="margin:0 0 12px">${e.drunk ? 'Bue' : 'Sortie · ' + (REASONS[e.reason] || '')} le ${esc(fmtDate(e.date))}</span>
       ${e.rating ? `<div class="stars" style="font-size:22px;margin-bottom:10px">${stars(e.rating)}</div>` : ''}
-      ${kv([['Occasion', esc(e.occasion), true], ['Commentaires', esc(e.notes), true], ['Rangée dans', `${CELLARS[b.cellar] || ''}${b.shelf ? ', étagère ' + b.shelf : ''}`], ...wineKv])}${ai}
+      ${kv([['Occasion', esc(e.occasion), true], ['Commentaires', esc(e.notes), true], ['Rangée dans', esc(locLabel(b, ', '))], ...wineKv])}${ai}
       <div class="btns two"><button class="btn ghost" data-act="exit" data-id="${b.id}">Modifier la sortie</button><button class="btn ghost" data-act="restore" data-id="${b.id}">Remettre en cave</button></div>
       <div class="btns"><button class="btn danger" data-act="delete" data-ids="${b.id}">Supprimer</button></div>`;
   }
@@ -606,22 +622,40 @@ const actions = {
   'pair-idea': el => { P.dish = P.dish.trim() ? P.dish.trim() + ', ' + el.dataset.v.toLowerCase() : el.dataset.v; P.result = null; renderSheet(); },
   'pair-go': () => runPair(),
   tab: el => switchTab(el.dataset.v),
-  'add-cave': () => bottleForm('cave', st.cave.cellar !== 'all' ? { cellar: st.cave.cellar } : {}),
+  'add-cave': () => bottleForm('cave'),
   'add-degust': () => bottleForm('degust'),
   open: el => openDetail(el.dataset.ids.split(',')),
   cellar: el => { st.cave.cellar = el.dataset.v; st.cave.shelf = ''; render(); },
   shelf: el => {
     st.cave.shelf = st.cave.shelf === el.dataset.v ? '' : el.dataset.v; render();
-    if (st.cave.shelf) $('#results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
   set: el => { const [v, k] = el.dataset.k.split('.'); st[v][k] = el.dataset.v; render(); },
   'toggle-degust': () => { st.bues.degust = !st.bues.degust; render(); },
-  fset: el => { const k = el.dataset.k; F[k] = k === 'drunk' ? el.dataset.v === '1' : el.dataset.v; renderSheet(); },
+  fset: el => {
+    const k = el.dataset.k; F[k] = k === 'drunk' ? el.dataset.v === '1' : el.dataset.v;
+    if (k === 'cellar' && toInt(F.shelf) > (unitOf(F.cellar)?.shelves || 0)) F.shelf = 1;
+    renderSheet();
+  },
+  'unit-add': () => guard(async () => {
+    const list = units();
+    await store.saveLayout([...list, { id: 'u' + store.uid().slice(0, 8), name: `Emplacement ${list.length + 1}`, shelves: 6 }]);
+    render(); toast('Emplacement ajouté — renomme-le');
+  }),
+  'unit-del': el => guard(async () => {
+    const id = el.dataset.id;
+    const n = store.bottles().filter(b => b.status === 'cave' && b.cellar === id).length;
+    if (n) { toast(`Il contient ${plural(n, 'bouteille')} : déplace-les d\u2019abord`); return; }
+    if (units().length <= 1) { toast('Il faut au moins un emplacement'); return; }
+    if (!confirm(`Supprimer « ${unitName(id)} » ?`)) return;
+    await store.saveLayout(units().filter(u => u.id !== id)); render();
+  }),
   rate: el => { const n = +el.dataset.v; F[el.dataset.k] = F[el.dataset.k] === n ? 0 : n; renderSheet(); },
   step: el => {
     const k = el.dataset.k, d = +el.dataset.d;
-    if (k.startsWith('shelf-')) {
-      const c = k.slice(6); saveSettings({ shelves: { ...settings.shelves, [c]: Math.max(1, Math.min(30, (settings.shelves[c] || 0) + d)) } }); render(); return;
+    if (k.startsWith('u-')) {
+      const id = k.slice(2);
+      guard(async () => { await store.saveLayout(units().map(u => u.id === id ? { ...u, shelves: Math.max(1, Math.min(40, (u.shelves || 0) + d)) } : u)); render(); });
+      return;
     }
     const f = k.slice(2);
     F[f] = Math.max(1, (toInt(F[f]) || 0) + d);
@@ -744,8 +778,7 @@ document.addEventListener('input', e => {
   else if (t.dataset.q) { st[t.dataset.q].q = t.value; renderResults(); }
   else if (t.dataset.stepInput) {
     const k = t.dataset.stepInput;
-    if (k.startsWith('shelf-')) { const n = toInt(t.value); if (n) saveSettings({ shelves: { ...settings.shelves, [k.slice(6)]: Math.min(30, n) } }); }
-    else if (F) F[k.slice(2)] = t.value;
+    if (!k.startsWith('u-') && F) F[k.slice(2)] = t.value;
   }
 });
 document.addEventListener('change', e => {
@@ -753,6 +786,14 @@ document.addEventListener('change', e => {
   if (t.dataset.s) {
     saveSettings({ [t.dataset.s]: t.value.trim() });
     if (t.dataset.s === 'apiKey' || t.dataset.s === 'model') toast('Enregistré');
+  }
+  if (t.dataset.unitName !== undefined) {
+    const name = t.value.trim();
+    if (name) guard(async () => { await store.saveLayout(units().map(u => u.id === t.dataset.unitName ? { ...u, name } : u)); toast('Renommé'); });
+  }
+  if (t.dataset.stepInput?.startsWith('u-')) {
+    const id = t.dataset.stepInput.slice(2), n = toInt(t.value);
+    if (n) guard(async () => { await store.saveLayout(units().map(u => u.id === id ? { ...u, shelves: Math.max(1, Math.min(40, n)) } : u)); });
   }
   if (t.dataset.actChange === 'cave-select') guard(async () => { await store.selectCave(t.value); render(); });
 });
