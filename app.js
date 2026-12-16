@@ -815,4 +815,16 @@ document.querySelectorAll('.tabbar [data-tab]').forEach(b => b.addEventListener(
 /* ================= démarrage ================= */
 render();
 store.init(scheduleRender).then(render).catch(e => toast('Erreur de stockage : ' + e.message));
-if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  // Mise à jour automatique : on vérifie à chaque retour dans l'app, et on recharge quand une nouvelle version est prête.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloading) return;
+    reloading = true;
+    if (!sheet) location.reload(); else toast('Nouvelle version installée — elle s\u2019appliquera à la prochaine ouverture');
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
+}

@@ -1,5 +1,5 @@
 // Cache de l'app pour qu'elle s'ouvre même hors-ligne.
-const CACHE = 'ma-cave-v3';
+const CACHE = 'ma-cave-v4';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'claude.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-180.png'];
 const CDN = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
@@ -12,7 +12,7 @@ self.addEventListener('fetch', e => {
   if (e.request.method !== 'GET') return;
   if (url.origin === location.origin) {
     // réseau d'abord (pour recevoir les mises à jour), cache si hors-ligne
-    e.respondWith(fetch(e.request).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; })
+    e.respondWith(fetch(e.request, { cache: 'no-cache' }).then(r => { const c = r.clone(); caches.open(CACHE).then(x => x.put(e.request, c)); return r; })
       .catch(() => caches.match(e.request, { ignoreSearch: true })));
   } else if (CDN.includes(url.hostname)) {
     // librairies versionnées : cache d'abord
