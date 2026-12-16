@@ -300,3 +300,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .unit-row .stepper { flex: 1; }
 .unit-n { color: var(--faint); font-size: 12px; margin-top: 6px; }
 .btn.ghost svg { width: 18px; height: 18px; }
+.cellar-name { background: none; border: 0; padding: 0; font: inherit; color: inherit; text-align: left; }
+.cellars .cellar:only-child, .cellars .cellar:last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
+.cellar h3 { gap: 6px; align-items: baseline; }
+.cellar h3 span { white-space: nowrap; flex: none; }

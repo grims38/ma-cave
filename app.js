@@ -146,6 +146,21 @@ function bucketize(groups, by) {
   return [...m.entries()].sort((a, b) => a[1].order.localeCompare(b[1].order))
     .map(([k, v]) => { const n = v.items.reduce((s, g) => s + g.ids.length, 0); return [k, v.items.sort(sortIn), plural(n, 'bouteille')]; });
 }
+function shelfMap(all, ids) {
+  const shown = st.cave.cellar === 'all' ? ids : [st.cave.cellar];
+  return `<div class="cellars" style="${shown.length === 1 ? 'grid-template-columns:1fr' : ''}">${shown.map(id => {
+    const inC = all.filter(b => b.cellar === id);
+    const max = Math.max(unitOf(id)?.shelves || 0, ...inC.map(b => +b.shelf || 0));
+    const rows = [];
+    for (let n = 1; n <= max; n++) {
+      const items = inC.filter(b => +b.shelf === n);
+      const on = st.cave.cellar === id && st.cave.shelf === String(n);
+      const dots = items.slice(0, 16).map(b => `<i class="c-${b.color || 'autre'}"></i>`).join('') + (items.length > 16 ? `<em>+${items.length - 16}</em>` : '');
+      rows.push(`<button class="shelf ${on ? 'on' : ''}" data-act="map-shelf" data-c="${esc(id)}" data-v="${n}"><span class="n">${n}</span><span class="b">${dots}</span></button>`);
+    }
+    return `<div class="cellar"><h3><button class="cellar-name" data-act="cellar" data-v="${esc(id)}">${esc(unitName(id))}</button> <span>${plural(inC.length, 'bout.', 'bout.')}</span></h3>${rows.join('')}</div>`;
+  }).join('')}</div>`;
+}
 const views = {};
 const inWindow = b => (b.drinkUntil && b.drinkUntil < YEAR) || ((b.drinkFrom || b.drinkUntil) && (!b.drinkFrom || b.drinkFrom <= YEAR) && (!b.drinkUntil || b.drinkUntil >= YEAR));
 views.cave = {
@@ -182,6 +197,7 @@ views.cave = {
       ${shelfChips}
       <div class="chips"><span class="chip-label">Couleur</span>${chip('color', 'all', 'Toutes')}${Object.entries(COLORS).filter(([k]) => all.some(b => b.color === k)).map(([k, l]) => chip('color', k, l)).join('')}</div>
       <div class="chips"><span class="chip-label">Trier</span>${chip('groupBy', 'shelf', 'Emplacement')}${chip('groupBy', 'vintage', 'Millésime')}${chip('groupBy', 'region', 'Région')}${chip('groupBy', 'color', 'Couleur')}${chip('groupBy', 'apogee', 'À boire')}</div>
+      ${c.groupBy === 'shelf' && all.length ? shelfMap(all, ids) : ''}
       <div id="results"></div>`;
   },
   results() {
@@ -628,6 +644,14 @@ const actions = {
   cellar: el => { st.cave.cellar = el.dataset.v; st.cave.shelf = ''; render(); },
   shelf: el => {
     st.cave.shelf = st.cave.shelf === el.dataset.v ? '' : el.dataset.v; render();
+  },
+  'map-shelf': el => {
+    const c = el.dataset.c, n = el.dataset.v;
+    const same = st.cave.cellar === c && st.cave.shelf === n;
+    st.cave.cellar = same && st.cave.shelf ? st.cave.cellar : c;
+    st.cave.shelf = same ? '' : n;
+    render();
+    if (!same) $('#results')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   },
   set: el => { const [v, k] = el.dataset.k.split('.'); st[v][k] = el.dataset.v; render(); },
   'toggle-degust': () => { st.bues.degust = !st.bues.degust; render(); },
