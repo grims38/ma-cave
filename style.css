@@ -304,3 +304,8 @@ textarea.input { min-height: 80px; resize: vertical; }
 .cellars .cellar:only-child, .cellars .cellar:last-child:nth-child(odd):not(:first-child) { grid-column: 1 / -1; }
 .cellar h3 { gap: 6px; align-items: baseline; }
 .cellar h3 span { white-space: nowrap; flex: none; }
+.pick-fav { background: linear-gradient(160deg, rgba(140, 28, 51, .35), transparent 70%); border: 1px solid rgba(217, 163, 91, .45); border-radius: 18px; padding: 10px; }
+.pick-fav .bottle { background: var(--bg-2); }
+.pick-ready .bottle { border-color: rgba(217, 163, 91, .55); box-shadow: 0 0 0 1px rgba(217, 163, 91, .15); }
+.pick-flag { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 0 6px 2px; }
+.pick:not(.pick-ready):not(.pick-fav) .bottle { opacity: .85; }

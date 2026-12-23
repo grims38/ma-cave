@@ -6,7 +6,7 @@ Application mobile (web-app installable) pour ranger sa cave à vin :
 - **Ajout par scan** : on photographie l'étiquette, Claude remplit la fiche (vin, producteur, millésime, appellation, région, cépages, fenêtre de dégustation). On indique l'emplacement, l'étagère, une précision et le nombre de bouteilles.
 - **Sortie de cave** : on dit si la bouteille a été bue (note, occasion, commentaires) ou non (offerte, vendue, cassée…).
 - **Bues** : historique des bouteilles bues, par mois, avec statistiques. Option pour y inclure les dégustations.
-- **Qu'est-ce qu'on mange ?** : on décrit son repas, Claude choisit les 3 meilleures bouteilles de la cave (accord + maturité) avec un conseil de service.
+- **Qu'est-ce qu'on mange ?** : on décrit son repas, Claude donne son coup de cœur (avec conseil de service), puis toutes les autres bouteilles de la cave qui conviennent, celles à boire maintenant mises en avant.
 - **Dégustations** : vins bus ailleurs, sans les ajouter à la cave. Bouton « J'en achète » pour les ajouter à la cave ensuite.
 - **Cloud & partage** : la cave est stockée dans Supabase. Elle est la même sur tous tes appareils, les changements arrivent en direct, et l'app marche hors-ligne (synchro au retour du réseau). On partage une cave avec un code d'invitation.
 
@@ -45,9 +45,9 @@ Pour tester sur l'ordinateur : `python3 -m http.server 8123 --directory cave`, p
 4. Pour partager avec quelqu'un : **Réglages → Partager** envoie le lien et le code d'invitation. La personne crée *son propre* compte puis **Rejoindre la cave** avec le code.
 5. **Scan** : colle ta clé API Anthropic (https://console.anthropic.com → API Keys) dans **Réglages → Scan des étiquettes**. La clé est enregistrée sur chaque appareil séparément ; elle n'est pas envoyée dans la base partagée.
 
-## Coût du scan
+## Coût
 
-Chaque scan coûte environ 1 à 2 centimes avec Claude Opus 5.5 (le plus précis), et nettement moins avec Haiku 5.5. Le modèle se choisit dans Réglages.
+L'app utilise Claude Sonnet 5.5. Un scan coûte moins d'un centime ; une recherche d'accord mets-vin quelques centimes selon la taille de la cave.
 
 ## Fichiers
 

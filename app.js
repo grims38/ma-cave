@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { settings, saveSettings, status } from './store.js';
-import { analyzeLabel, testKey, suggestPairing, MODELS } from './claude.js';
+import { analyzeLabel, testKey, suggestPairing } from './claude.js';
 
 /* ================= constantes & utilitaires ================= */
 const COLORS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', effervescent: 'Effervescent', liquoreux: 'Liquoreux', autre: 'Autre' };
@@ -317,7 +317,7 @@ views.reglages = {
       <div class="card"><h3>Scan des étiquettes (Claude)</h3>
         <p>Colle ta clé API Anthropic (console.anthropic.com). Elle reste sur cet appareil et n’est envoyée qu’à Anthropic.</p>
         <div class="field"><label>Clé API</label><input class="input" type="password" data-s="apiKey" value="${esc(settings.apiKey)}" placeholder="sk-ant-…" autocomplete="off"></div>
-        <div class="field"><label>Modèle</label><select class="input" data-s="model">${MODELS.map(m => `<option value="${m.id}" ${m.id === settings.model ? 'selected' : ''}>${m.label}</option>`).join('')}</select></div>
+        <div class="status" style="margin:-4px 0 12px">Modèle utilisé : Claude Sonnet 5.5</div>
         <button class="btn ghost" data-act="test-key">Tester la clé</button>
         <div class="status" id="key-status"></div>
       </div>
@@ -592,15 +592,27 @@ function openPair() {
     let res = '';
     if (P.busy) res = `<div class="empty" style="padding:30px 10px"><span class="spinner"></span> Claude parcourt ta cave…</div>`;
     else if (P.result) {
-      const picks = (P.result.picks || []).filter(p => groups.has(p.bottle_id)).slice(0, 3);
-      res = `<div class="section-t">${picks.length ? 'Les meilleurs choix dans ta cave' : 'Aucune bouteille idéale'}</div>
-        ${picks.map((p, i) => `<div class="pick">
-          <div class="pick-n">${i === 0 ? '★ Mon choix' : 'Option ' + (i + 1)}</div>
+      const r = P.result;
+      const fav = r.favorite && groups.has(r.favorite.bottle_id) ? r.favorite : null;
+      const seen = new Set(fav ? [fav.bottle_id] : []);
+      const good = (r.good || []).filter(p => groups.has(p.bottle_id) && !seen.has(p.bottle_id) && seen.add(p.bottle_id));
+      const ready = good.filter(p => inWindow(groups.get(p.bottle_id).rep));
+      const later = good.filter(p => !inWindow(groups.get(p.bottle_id).rep));
+      const readyTag = b => b.drinkUntil && b.drinkUntil < YEAR ? 'À boire vite' : 'À boire maintenant';
+      const item = (p, hl) => `<div class="pick ${hl ? 'pick-ready' : ''}">
+          ${hl ? `<div class="pick-flag">🍷 ${readyTag(groups.get(p.bottle_id).rep)}</div>` : ''}
           ${caveCard(groups.get(p.bottle_id))}
-          <p class="pick-why">${esc(p.reason)}</p>
-          ${p.serving ? `<p class="pick-serve">🌡️ ${esc(p.serving)}</p>` : ''}
-        </div>`).join('')}
-        ${P.result.advice ? `<div class="ai-note" style="margin-top:12px">${esc(P.result.advice)}</div>` : ''}`;
+          <p class="pick-why">${esc(p.reason)}</p></div>`;
+      res = `${fav ? `<div class="section-t">Coup de cœur</div>
+        <div class="pick pick-fav">
+          <div class="pick-n">❤️ Mon coup de cœur${inWindow(groups.get(fav.bottle_id).rep) ? ' · ' + readyTag(groups.get(fav.bottle_id).rep).toLowerCase() : ''}</div>
+          ${caveCard(groups.get(fav.bottle_id))}
+          <p class="pick-why">${esc(fav.reason)}</p>
+          ${r.serving ? `<p class="pick-serve">🌡️ ${esc(r.serving)}</p>` : ''}
+        </div>` : '<div class="section-t">Aucune bouteille idéale</div>'}
+        ${ready.length ? `<div class="section-t">Aussi très bien — à boire maintenant (${ready.length})</div>${ready.map(p => item(p, true)).join('')}` : ''}
+        ${later.length ? `<div class="section-t">${ready.length ? 'Iraient bien aussi' : 'Aussi très bien'} (${later.length})</div>${later.map(p => item(p, false)).join('')}` : ''}
+        ${r.advice ? `<div class="ai-note" style="margin-top:12px">${esc(r.advice)}</div>` : ''}`;
     }
     return `${sheetHead('Que boire avec ça ?', 'Décris ton repas, Claude choisit dans ta cave.')}
       <div class="field"><textarea class="input" data-p="dish" placeholder="Ex. : magret de canard aux cerises, purée de céleri" ${P.busy ? 'disabled' : ''}>${esc(P.dish)}</textarea></div>
