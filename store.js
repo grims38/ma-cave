@@ -199,6 +199,7 @@ export async function sync() {
   status.syncing = false; emit();
 }
 
+const photoSize = b => 1000 + (b.photo || '').length + (b.morePhotos || []).reduce((s, p) => s + p.length, 0);
 let pushing = false;
 async function push(force) {
   if (!sb || !status.user || !status.cave || !navigator.onLine) return;
@@ -206,8 +207,14 @@ async function push(force) {
   pushing = true;
   try {
     const dirty = [...all.values()].filter(b => b._dirty && b.caveId === status.cave.id);
-    for (let i = 0; i < dirty.length; i += 50) {
-      const chunk = dirty.slice(i, i + 50);
+    for (let i = 0; i < dirty.length;) {
+      // au plus 50 bouteilles et environ 2 Mo par envoi
+      const chunk = [];
+      for (let size = 0; i < dirty.length && chunk.length < 50; i++) {
+        const n = photoSize(dirty[i]);
+        if (chunk.length && size + n > 2e6) break;
+        chunk.push(dirty[i]); size += n;
+      }
       const rows = chunk.map(b => ({ id: b.id, cave_id: b.caveId, deleted: !!b.deleted, data: clean(b) }));
       const { error } = await sb.from('bottles').upsert(rows);
       if (error) throw error;
@@ -230,13 +237,13 @@ async function pull() {
   let since = (await metaGet(key)) || '1970-01-01T00:00:00Z';
   for (;;) {
     const { data, error } = await sb.from('bottles').select('id,data,deleted,updated_at')
-      .eq('cave_id', caveId).gt('updated_at', since).order('updated_at').limit(200);
+      .eq('cave_id', caveId).gt('updated_at', since).order('updated_at').limit(50);
     if (error) throw error;
     if (!data.length) break;
     await applyRemote(data, caveId);
     since = data[data.length - 1].updated_at;
     await metaSet(key, since);
-    if (data.length < 200) break;
+    if (data.length < 50) break;
   }
 }
 

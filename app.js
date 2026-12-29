@@ -1,6 +1,6 @@
 import * as store from './store.js';
 import { settings, saveSettings, status } from './store.js';
-import { analyzeLabel, testKey, suggestPairing } from './claude.js';
+import { analyzeLabel, estimateWindow, testKey, suggestPairing } from './claude.js';
 
 /* ================= constantes & utilitaires ================= */
 const COLORS = { rouge: 'Rouge', blanc: 'Blanc', rose: 'Rosé', effervescent: 'Effervescent', liquoreux: 'Liquoreux', autre: 'Autre' };
@@ -373,10 +373,18 @@ function renderSheet() {
   if (!sheet) return;
   const el = $('.sheet');
   const top = el.scrollTop;
+  // garder le curseur si on est en train d'écrire
+  const a = document.activeElement, key = a?.dataset?.f;
+  let pos = null;
+  try { pos = a.selectionStart; } catch {}
   el.querySelector('.sheet-body').innerHTML = sheet.render();
+  if (key) {
+    const i = el.querySelector(`[data-f="${key}"]`);
+    if (i) { i.focus({ preventScroll: true }); try { if (pos !== null) i.setSelectionRange(pos, pos); } catch {} }
+  }
   el.scrollTop = top;
 }
-function closeSheet() { sheet = null; F = null; $('#sheet-root').innerHTML = ''; }
+function closeSheet() { F?.abort?.abort(); sheet = null; F = null; $('#sheet-root').innerHTML = ''; }
 const sheetHead = (h, lead = '') => `<div class="sheet-top"><div><h2>${h}</h2>${lead ? `<p class="lead" style="margin:0">${lead}</p>` : ''}</div><button class="icon-btn" data-act="close" aria-label="Fermer">${icon.close}</button></div>`;
 
 /* ---- choix d'ajout ---- */
@@ -389,7 +397,7 @@ function addChoice() {
 }
 
 /* ---- formulaire bouteille ---- */
-const WINE_FIELDS = ['name', 'producer', 'vintage', 'color', 'appellation', 'region', 'country', 'grapes', 'photo', 'price', 'drinkFrom', 'drinkUntil', 'aiSummary'];
+const WINE_FIELDS = ['name', 'producer', 'vintage', 'color', 'appellation', 'region', 'country', 'grapes', 'photo', 'morePhotos', 'price', 'drinkFrom', 'drinkUntil', 'aiSummary'];
 function bottleForm(mode, base = {}, ids = null) {
   F = {
     mode, ids,
@@ -400,18 +408,22 @@ function bottleForm(mode, base = {}, ids = null) {
     ...base,
   };
   if (ids) F.qty = ids.length;
-  F.token = Math.random();
+  // photos : { thumb: image enregistrée, big: version nette pour l'analyse (absente si déjà enregistrée) }
+  F.photos = [base.photo, ...(base.morePhotos || [])].filter(Boolean).map(thumb => ({ thumb }));
+  // champs saisis à la main (ou déjà enregistrés) : le scan ne les écrase pas
+  F.locked = new Set(LABEL_FIELDS.filter(k => base[k]));
+  F.winVintage = toInt(F.vintage);   // millésime auquel correspond la garde affichée
   openSheet({ render: formHtml });
 }
+const LABEL_FIELDS = ['name', 'producer', 'vintage', 'color', 'appellation', 'region', 'country', 'grapes'];
+const isLocked = k => F.locked.has(k) && String(F[k] ?? '').trim() !== '';
 function field(label, key, attrs = '') { return `<div class="field"><label>${label}</label><input class="input" data-f="${key}" value="${esc(F[key])}" ${attrs}></div>`; }
 function formHtml() {
   const isCave = F.mode === 'cave';
   const editing = !!F.ids || !!F.id;
-  const scanTxt = F.scanning ? `<b><span class="spinner"></span>Lecture de l’étiquette…</b><span>Claude analyse la photo</span>`
-    : F.photo ? `<b>Reprendre la photo</b><span>${settings.apiKey ? 'Re-scanner l’étiquette' : 'Ajoute une clé API pour le remplissage auto'}</span>`
-    : `<b>Scanner l’étiquette</b><span>${settings.apiKey ? 'Prends la photo, Claude remplit la fiche' : 'Photo seule — ajoute une clé API dans Réglages pour le remplissage auto'}</span>`;
   return `${sheetHead(editing ? 'Modifier' : isCave ? 'Nouvelle bouteille' : 'Nouvelle dégustation')}
-    <button class="scan" data-act="scan" ${F.scanning ? 'disabled' : ''}><span class="ph">${F.photo ? `<img src="${F.photo}" alt="">` : icon.camera}</span><span>${scanTxt}</span></button>
+    ${photosHtml()}
+    ${F.vintageMissing && !F.scanning && !toInt(F.vintage) ? `<div class="ai-note warn"><b>Millésime introuvable sur ${F.photos.length > 1 ? 'ces photos' : 'cette photo'}.</b> Ajoute une photo du dos ou de la collerette, ou saisis-le : la garde sera calculée.</div>` : ''}
     ${F.aiSummary ? `<div class="ai-note">${esc(F.aiSummary)}</div>` : ''}
     ${field('Vin / cuvée', 'name', 'placeholder="Château Margaux"')}
     ${field('Producteur', 'producer', 'placeholder="Domaine, château, maison"')}
@@ -428,6 +440,7 @@ function formHtml() {
       ${field('Précision (facultatif)', 'position', 'placeholder="Fond à gauche, 2e rang…"')}
       <div class="section-t">Garde</div>
       <div class="row">${field('À boire à partir de', 'drinkFrom', 'inputmode="numeric" placeholder="' + YEAR + '"')}${field('Jusqu’à', 'drinkUntil', 'inputmode="numeric" placeholder="' + (YEAR + 8) + '"')}</div>
+      <div class="status garde" id="garde-status">${gardeHtml()}</div>
       <div class="field"><label>Notes</label><textarea class="input" data-f="notes" placeholder="Acheté chez…, cadeau de…">${esc(F.notes)}</textarea></div>`
     : `
       <div class="section-t">Dégustation</div>
@@ -441,13 +454,24 @@ function ratingHtml(key, val) {
 }
 const toInt = v => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
 async function saveBottle() {
+  if (F.saving || F.scanning) return;
+  if (!F.name.trim() && !F.producer.trim()) { toast('Indique au moins le nom du vin ou le producteur'); return; }
+  const form = F;
+  form.saving = true;
+  try {
+    const pending = refreshWindow();   // garde manquante ou calculée pour un autre millésime
+    if (pending) { const b = $('[data-act="save-bottle"]'); if (b) { b.disabled = true; b.innerHTML = '<span class="spinner"></span>Calcul de la garde…'; } await pending; }
+    if (F !== form) return;            // formulaire fermé entre-temps
+    await storeBottle();
+  } finally { form.saving = false; if (F === form) renderSheet(); }
+}
+async function storeBottle() {
   const wine = {
     name: F.name.trim(), producer: F.producer.trim(), vintage: toInt(F.vintage), color: F.color,
     appellation: F.appellation.trim(), region: F.region.trim(), country: F.country.trim(), grapes: F.grapes.trim(),
-    photo: F.photo, price: F.price === '' ? null : parseFloat(String(F.price).replace(',', '.')) || null,
+    photo: F.photos[0]?.thumb || '', morePhotos: F.photos.slice(1).map(p => p.thumb), price: F.price === '' ? null : parseFloat(String(F.price).replace(',', '.')) || null,
     drinkFrom: toInt(F.drinkFrom), drinkUntil: toInt(F.drinkUntil), aiSummary: F.aiSummary, notes: F.notes.trim(),
   };
-  if (!wine.name && !wine.producer) { toast('Indique au moins le nom du vin ou le producteur'); return; }
   if (F.mode === 'cave') {
     const loc = { cellar: F.cellar || null, shelf: toInt(F.shelf), position: F.position.trim() };
     const qty = Math.max(1, toInt(F.qty) || 1);
@@ -488,33 +512,105 @@ function resize(img, max, q) {
   c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
   return c.toDataURL('image/jpeg', q);
 }
-async function onPhoto(file) {
-  if (!F || !file) return;
-  const token = F.token;
-  let img;
-  try { img = await loadImage(file); } catch (e) { toast(e.message); return; }
-  F.photo = resize(img, 480, 0.72);
-  if (!settings.apiKey) { renderSheet(); toast('Photo ajoutée. Ajoute une clé API pour le scan auto.'); return; }
-  F.scanning = true; renderSheet();
-  try {
-    const big = resize(img, 1400, 0.85).split(',')[1];
-    const r = await analyzeLabel(big);
-    if (!F || F.token !== token) return;
-    if (r.is_wine === false) { toast('Ce n’est pas une étiquette de vin ?'); F.aiSummary = r.summary || ''; }
-    else {
-      const set = (k, v) => { if (v !== null && v !== undefined && v !== '') F[k] = String(v); };
-      set('name', r.name); set('producer', r.producer); set('vintage', r.vintage); set('appellation', r.appellation);
-      set('region', r.region); set('country', r.country); set('grapes', r.grapes);
-      if (F.mode === 'cave') { set('drinkFrom', r.drink_from); set('drinkUntil', r.drink_until); }
-      if (r.color && COLORS[r.color]) F.color = r.color;
-      F.aiSummary = r.summary || '';
-      toast('Fiche remplie — vérifie et complète');
-    }
-  } catch (e) {
-    if (F && F.token === token) toast(e.message);
-  } finally {
-    if (F && F.token === token) { F.scanning = false; renderSheet(); }
+const MAX_PHOTOS = 6;
+function photosHtml() {
+  const n = F.photos.length;
+  if (!n) return `<button class="scan" data-act="scan"><span class="ph">${icon.camera}</span><span><b>Scanner l\u2019étiquette</b><span>${settings.apiKey ? 'Devant, puis le dos si besoin : Claude lit toutes les photos' : 'Photo seule — ajoute une clé API dans Réglages pour le remplissage auto'}</span></span></button>
+    <button type="button" class="chip gallery-btn" data-act="gallery">Choisir dans mes photos</button>`;
+  return `<div class="photos">${F.photos.map((p, i) => `<div class="ph"><img src="${p.thumb}" alt="Photo ${i + 1}"><button type="button" class="del" data-act="photo-del" data-i="${i}" aria-label="Retirer la photo ${i + 1}">${icon.close}</button></div>`).join('')}
+      ${n < MAX_PHOTOS ? `<button type="button" class="ph add" data-act="scan">${icon.camera}<span>${n === 1 ? 'Ajouter le dos' : 'Ajouter'}</span></button>` : ''}</div>
+    <div class="photo-bar">${F.scanning ? `<span class="status"><span class="spinner"></span>Claude lit ${n > 1 ? `les ${n} photos` : 'la photo'}…</span>`
+      : F.scanError ? `<span class="status err">${esc(F.scanError)}</span><button type="button" class="chip" data-act="rescan">Réessayer</button>` : ''}
+      ${n < MAX_PHOTOS ? '<button type="button" class="chip" data-act="gallery">Choisir dans mes photos</button>' : ''}</div>`;
+}
+async function addPhotos(files) {
+  const form = F;
+  if (!form?.photos || !files.length) return;
+  const room = MAX_PHOTOS - form.photos.length;
+  if (files.length > room) toast(`${MAX_PHOTOS} photos maximum par bouteille`);
+  let added = 0;
+  for (const file of files.slice(0, Math.max(0, room))) {
+    try {
+      const img = await loadImage(file);
+      form.photos.push({ thumb: resize(img, form.photos.length ? 800 : 480, 0.72), big: resize(img, 2000, 0.85) });
+      added++;
+    } catch (e) { toast(e.message); }
   }
+  if (F !== form || !added) return;
+  if (!settings.apiKey) { renderSheet(); toast('Photo ajoutée. Ajoute une clé API pour le scan auto.'); return; }
+  await runScan();
+}
+// Analyse toutes les photos ensemble. Une nouvelle photo annule l'analyse en cours et relance avec l'ensemble.
+async function runScan() {
+  const form = F;
+  form.abort?.abort();
+  form.abort = new AbortController();
+  const run = form.scanRun = (form.scanRun || 0) + 1;
+  const known = {};
+  LABEL_FIELDS.forEach(k => { if (isLocked(k)) known[k] = form[k]; });
+  form.scanning = true; form.scanError = ''; renderSheet();
+  const current = () => F === form && form.scanRun === run;
+  try {
+    const r = await analyzeLabel(form.photos.map(p => (p.big || p.thumb).split(',')[1]), known, form.abort.signal);
+    if (!current()) return;
+    form.aiSummary = r.summary || form.aiSummary;
+    if (r.is_wine === false) { toast('Ce n\u2019est pas une étiquette de vin ?'); return; }
+    const has = v => v !== null && v !== undefined && v !== '';
+    LABEL_FIELDS.forEach(k => { if (has(r[k]) && !isLocked(k) && (k !== 'color' || COLORS[r[k]])) form[k] = String(r[k]); });
+    form.vintageMissing = r.vintage_status === 'non_visible' && !toInt(form.vintage);
+    const used = toInt(known.vintage) || r.vintage || null;
+    const stale = form.winVintage !== used || (!form.drinkFrom && !form.drinkUntil);
+    if (form.mode === 'cave' && stale && !windowLocked() && (r.drink_from || r.drink_until)) {
+      form.drinkFrom = String(r.drink_from ?? ''); form.drinkUntil = String(r.drink_until ?? ''); form.winVintage = used;
+    }
+    toast(form.vintageMissing ? 'Fiche remplie, mais millésime introuvable' : 'Fiche remplie — vérifie et complète');
+  } catch (e) {
+    if (current()) form.scanError = e.message;
+  } finally {
+    if (current()) { form.scanning = false; renderSheet(); refreshWindow(); }
+  }
+}
+
+/* ---- garde : recalculée quand le millésime change ---- */
+const windowLocked = () => isLocked('drinkFrom') || isLocked('drinkUntil');
+const gardeHtml = () => F.winBusy ? '<span class="spinner"></span>Calcul de la garde…' : esc(F.winMsg || '');
+function showGarde() {
+  // mise à jour sur place : un rendu complet ferait perdre le clic ou la saisie en cours
+  ['drinkFrom', 'drinkUntil'].forEach(k => { const i = $(`.sheet [data-f="${k}"]`); if (i) i.value = F[k]; });
+  const s = $('#garde-status'); if (s) s.innerHTML = gardeHtml();
+}
+// Renvoie une promesse si un calcul est en cours, sinon null.
+function refreshWindow() {
+  const form = F;
+  if (!form?.photos || form.mode !== 'cave' || form.scanning) return null;
+  const vintage = toInt(form.vintage);
+  const empty = !form.drinkFrom && !form.drinkUntil;
+  const cleared = empty && (form.locked.has('drinkFrom') || form.locked.has('drinkUntil')) && form.winVintage === vintage;
+  if (!vintage || vintage < 1900 || vintage > YEAR + 1 || !(form.name.trim() || form.producer.trim())
+    || windowLocked() || cleared || (!empty && form.winVintage === vintage)
+    || !settings.apiKey || !navigator.onLine) { form.winRun = (form.winRun || 0) + 1; form.winKey = ''; if (form.winBusy) { form.winBusy = false; showGarde(); } return null; }
+  const wine = { vintage };
+  LABEL_FIELDS.forEach(k => { if (k !== 'vintage' && form[k]) wine[k] = form[k]; });
+  const key = JSON.stringify(wine);
+  if (form.winKey === key) return form.winBusy ? form.winPromise : null;
+  form.winKey = key;
+  const run = form.winRun = (form.winRun || 0) + 1;
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), 20000);
+  form.winBusy = true; form.winMsg = ''; showGarde();
+  return form.winPromise = (async () => {
+    let r = null;
+    try { r = await estimateWindow(wine, ctl.signal); } catch {}
+    clearTimeout(timer);
+    if (F !== form || form.winRun !== run) return;
+    form.winBusy = false;
+    if (windowLocked()) { /* saisie à la main pendant le calcul : on la garde */ }
+    else if (r?.drink_from || r?.drink_until) {
+      form.drinkFrom = String(r.drink_from ?? ''); form.drinkUntil = String(r.drink_until ?? '');
+      form.winVintage = vintage; form.winMsg = `Garde estimée par Claude pour le millésime ${vintage}`;
+    } else form.winMsg = 'Garde non calculée : saisis-la ou réessaie plus tard';
+    showGarde();
+  })();
 }
 
 /* ---- fiche détail ---- */
@@ -533,8 +629,10 @@ function kv(pairs) {
 function detailHtml(items) {
   const b = items[0];
   const ids = items.map(x => x.id).join(',');
+  const pics = [b.photo, ...(b.morePhotos || [])].filter(Boolean);
+  const gallery = pics.length ? `<div class="photos view">${pics.map((p, i) => `<button class="ph" data-act="zoom" aria-label="Agrandir la photo ${i + 1}"><img src="${p}" alt=""></button>`).join('')}</div>` : '';
   const hero = `<div class="detail-hero">${thumb(b)}<div><h2>${esc(title(b))}</h2><div class="meta">${esc(sub(b))}</div>
-    <span class="badge off"><span class="dot c-${b.color || 'autre'}"></span>${COLORS[b.color] || 'Autre'}</span></div></div>`;
+    <span class="badge off"><span class="dot c-${b.color || 'autre'}"></span>${COLORS[b.color] || 'Autre'}</span></div></div>${gallery}`;
   const wineKv = [
     ['Appellation', esc(b.appellation)], ['Région', esc([b.region, b.country].filter(Boolean).join(', '))],
     ['Cépages', esc(b.grapes), true], ['Prix', b.price ? esc(b.price) + ' €' : ''],
@@ -669,6 +767,7 @@ const actions = {
   'toggle-degust': () => { st.bues.degust = !st.bues.degust; render(); },
   fset: el => {
     const k = el.dataset.k; F[k] = k === 'drunk' ? el.dataset.v === '1' : el.dataset.v;
+    F.locked?.add(k);
     if (k === 'cellar' && toInt(F.shelf) > (unitOf(F.cellar)?.shelves || 0)) F.shelf = 1;
     renderSheet();
   },
@@ -698,6 +797,19 @@ const actions = {
     renderSheet();
   },
   scan: () => { const i = $('#photo-input'); i.value = ''; i.click(); },
+  gallery: () => { const i = $('#gallery-input'); i.value = ''; i.click(); },
+  rescan: () => runScan(),
+  'photo-del': el => {
+    F.photos.splice(+el.dataset.i, 1);
+    if (F.scanning) { if (F.photos.length) return runScan(); F.abort?.abort(); F.scanRun++; F.scanning = false; }
+    renderSheet();
+  },
+  zoom: el => {
+    const d = document.createElement('button');
+    d.className = 'zoom'; d.setAttribute('aria-label', 'Fermer la photo');
+    d.append(el.querySelector('img').cloneNode()); d.onclick = () => d.remove();
+    document.body.append(d);
+  },
   'save-bottle': () => guard(saveBottle),
   edit: el => {
     const ids = el.dataset.ids.split(',');
@@ -807,10 +919,14 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (el && actions[el.dataset.act]) { e.preventDefault(); actions[el.dataset.act](el, e); }
 });
+let vintageT;
 document.addEventListener('input', e => {
   const t = e.target;
   if (t.dataset.p) P[t.dataset.p] = t.value;
-  else if (t.dataset.f && F) F[t.dataset.f] = t.value;
+  else if (t.dataset.f && F) {
+    F[t.dataset.f] = t.value; F.locked?.add(t.dataset.f);
+    if (t.dataset.f === 'vintage') { clearTimeout(vintageT); if (/^\d{4}$/.test(t.value.trim())) vintageT = setTimeout(refreshWindow, 700); }
+  }
   else if (t.dataset.q) { st[t.dataset.q].q = t.value; renderResults(); }
   else if (t.dataset.stepInput) {
     const k = t.dataset.stepInput;
@@ -819,6 +935,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
+  if (t.dataset.f === 'vintage') refreshWindow();
   if (t.dataset.s) {
     saveSettings({ [t.dataset.s]: t.value.trim() });
     if (t.dataset.s === 'apiKey' || t.dataset.s === 'model') toast('Enregistré');
@@ -833,7 +950,7 @@ document.addEventListener('change', e => {
   }
   if (t.dataset.actChange === 'cave-select') guard(async () => { await store.selectCave(t.value); render(); });
 });
-$('#photo-input').addEventListener('change', e => onPhoto(e.target.files[0]));
+['#photo-input', '#gallery-input'].forEach(s => $(s).addEventListener('change', e => addPhotos([...e.target.files])));
 $('#import-input').addEventListener('change', e => guard(async () => {
   const f = e.target.files[0]; if (!f) return;
   const data = JSON.parse(await f.text());

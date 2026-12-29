@@ -309,3 +309,20 @@ textarea.input { min-height: 80px; resize: vertical; }
 .pick-ready .bottle { border-color: rgba(217, 163, 91, .55); box-shadow: 0 0 0 1px rgba(217, 163, 91, .15); }
 .pick-flag { font-size: 12px; font-weight: 600; color: var(--accent); margin: 0 0 6px 2px; }
 .pick:not(.pick-ready):not(.pick-fav) .bottle { opacity: .85; }
+
+/* Photos d'une bouteille */
+.photos { display: flex; gap: 8px; overflow-x: auto; margin-bottom: 8px; padding-top: 2px; }
+.photos .ph { position: relative; width: 84px; height: 110px; flex: none; border-radius: 10px; background: var(--card-2); overflow: hidden; border: 0; padding: 0; }
+.photos .ph img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.photos .del { position: absolute; top: 0; right: 0; width: 34px; height: 34px; border: 0; padding: 0; display: grid; place-items: center; background: rgba(23, 9, 13, .75); border-radius: 0 10px 0 10px; }
+.photos .del svg { width: 16px; height: 16px; }
+.photos .add { display: grid; place-content: center; justify-items: center; gap: 6px; border: 1px dashed rgba(217, 163, 91, .45); color: var(--accent); font-size: 12px; }
+.photos.view { margin-bottom: 14px; }
+.photo-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.photo-bar .status { margin: 0; }
+.gallery-btn { margin: -6px 0 16px; }
+.photo-bar + .ai-note, .gallery-btn + .ai-note, .ai-note + .ai-note { margin-top: 0; }
+.ai-note.warn { border-left-color: var(--danger); color: var(--text); }
+.garde { margin: -4px 0 12px; min-height: 18px; }
+.zoom { position: fixed; inset: 0; z-index: 70; border: 0; padding: 12px; background: rgba(0, 0, 0, .92); display: grid; place-items: center; }
+.zoom img { max-width: 100%; max-height: calc(100dvh - 24px); object-fit: contain; border-radius: 8px; }

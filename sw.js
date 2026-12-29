@@ -1,5 +1,5 @@
 // Cache de l'app pour qu'elle s'ouvre même hors-ligne.
-const CACHE = 'ma-cave-v6';
+const CACHE = 'ma-cave-v7';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'store.js', 'claude.js', 'config.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-180.png'];
 const CDN = ['cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 

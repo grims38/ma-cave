@@ -11,12 +11,13 @@ const year = { type: ['integer', 'null'] };
 const SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['is_wine', 'name', 'producer', 'vintage', 'color', 'appellation', 'region', 'country', 'grapes', 'drink_from', 'drink_until', 'summary'],
+  required: ['is_wine', 'name', 'producer', 'vintage', 'vintage_status', 'color', 'appellation', 'region', 'country', 'grapes', 'drink_from', 'drink_until', 'summary'],
   properties: {
     is_wine: { type: 'boolean' },
     name: str,
     producer: str,
     vintage: year,
+    vintage_status: { type: 'string', enum: ['lu', 'non_visible', 'non_millesime'] },
     color: { type: 'string', enum: ['rouge', 'blanc', 'rose', 'effervescent', 'liquoreux', 'autre'] },
     appellation: str,
     region: str,
@@ -28,18 +29,19 @@ const SCHEMA = {
   },
 };
 
-const PROMPT = `Tu es sommelier. Voici la photo d'une étiquette de bouteille de vin. Extrais les informations.
+const PROMPT = `Tu es sommelier. Voici une ou plusieurs photos de LA MÊME bouteille de vin (étiquette de devant, contre-étiquette au dos, collerette…). Examine toutes les photos et combine leurs informations en une seule fiche.
 - name : nom de la cuvée. S'il n'y a pas de cuvée distincte, reprends le nom du château ou du domaine.
 - producer : domaine, château ou maison.
-- vintage : millésime (année) ; null si non millésimé ou illisible.
+- vintage : le millésime (année de récolte). C'est une information essentielle : cherche-le activement sur chaque photo, y compris en petits caractères, au dos, sur la collerette, la capsule ou le bouchon, même si la photo est de travers. Ne le confonds pas avec une année de fondation (« depuis 1855 »), de classement, de médaille, de mise en bouteille, ni avec un numéro de lot. N'invente jamais : null si tu ne le lis pas.
+- vintage_status : « lu » si tu as lu le millésime ; « non_millesime » si le vin est réellement sans année (ex. champagne brut sans année) ; « non_visible » s'il devrait y en avoir un mais qu'il n'apparaît sur aucune photo.
 - color : rouge, blanc, rose, effervescent, liquoreux ou autre (déduis-le de l'appellation si besoin).
 - appellation : ex. « Saint-Julien », « Chablis Premier Cru ».
 - region : ex. « Bordeaux », « Bourgogne », « Vallée du Rhône ».
 - country : en français.
 - grapes : cépages principaux séparés par des virgules (déduits de l'appellation si l'étiquette ne les donne pas).
-- drink_from / drink_until : fenêtre de dégustation estimée (années), selon ton expertise ; null si tu ne peux pas estimer.
+- drink_from / drink_until : fenêtre de dégustation estimée (années), selon ton expertise et le millésime ; null si vintage_status est « non_visible ».
 - summary : une phrase courte en français sur ce vin (style, potentiel de garde).
-Mets null pour toute information inconnue. Si la photo ne montre pas une étiquette de vin, mets is_wine à false et explique-le dans summary.`;
+Mets null pour toute information inconnue. Si aucune photo ne montre une bouteille de vin, mets is_wine à false et explique-le dans summary.`;
 
 let clientPromise, clientKey;
 async function client() {
@@ -51,17 +53,17 @@ async function client() {
   return clientPromise;
 }
 
-async function call(body) {
+async function call(body, opts) {
   const c = await client();
   {
     try {
       // Si le modèle refuse (filtre de sécurité), l'API relance automatiquement sur un autre modèle.
-      return await c.beta.messages.create({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' });
+      return await c.beta.messages.create({ ...body, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }, opts);
     } catch (e) {
       if (!(e?.status === 400 && /fallback/i.test(e.message || ''))) throw e;
     }
   }
-  return c.messages.create(body);
+  return c.messages.create(body, opts);
 }
 
 function friendly(e) {
@@ -74,24 +76,54 @@ function friendly(e) {
   return e?.message || String(e);
 }
 
-export async function analyzeLabel(base64Jpeg) {
+function readJson(res, refusal) {
+  if (res.stop_reason === 'refusal') throw new Error(refusal);
+  if (res.stop_reason === 'max_tokens') throw new Error('Réponse incomplète, réessaie.');
+  return JSON.parse(res.content.filter(b => b.type === 'text').map(b => b.text).join(''));
+}
+
+// photos : JPEG en base64, toutes de la même bouteille. known : ce que l'utilisateur a déjà saisi.
+export async function analyzeLabel(photos, known = {}, signal) {
+  const facts = Object.keys(known).length
+    ? `\n\nInformations déjà confirmées par l'utilisateur, à considérer comme exactes (y compris pour estimer la garde) :\n${JSON.stringify(known)}` : '';
   try {
     const res = await call({
       model: MODEL,
-      max_tokens: 4000,
-      output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
+      max_tokens: 8000,
+      output_config: { effort: 'medium', format: { type: 'json_schema', schema: SCHEMA } },
       messages: [{
         role: 'user',
         content: [
-          { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: base64Jpeg } },
-          { type: 'text', text: PROMPT },
+          ...photos.flatMap((data, i) => [
+            { type: 'text', text: `Photo ${i + 1} :` },
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } },
+          ]),
+          { type: 'text', text: PROMPT + facts },
         ],
       }],
-    });
-    if (res.stop_reason === 'refusal') throw new Error('Claude n’a pas pu analyser cette photo.');
-    if (res.stop_reason === 'max_tokens') throw new Error('Réponse incomplète, réessaie.');
-    const text = res.content.filter(b => b.type === 'text').map(b => b.text).join('');
-    return JSON.parse(text);
+    }, { signal });
+    return readJson(res, 'Claude n\u2019a pas pu analyser ces photos.');
+  } catch (e) {
+    throw new Error(friendly(e));
+  }
+}
+
+const WINDOW_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['drink_from', 'drink_until'],
+  properties: { drink_from: year, drink_until: year },
+};
+// Fenêtre de garde à partir de la fiche seule (sans photo), ex. millésime saisi à la main.
+export async function estimateWindow(wine, signal) {
+  try {
+    const res = await call({
+      model: MODEL,
+      max_tokens: 3000,
+      output_config: { effort: 'low', format: { type: 'json_schema', schema: WINDOW_SCHEMA } },
+      messages: [{ role: 'user', content: `Tu es sommelier. Estime la fenêtre de dégustation idéale de ce vin (années de début et de fin), selon le producteur, l'appellation, le style et la qualité du millésime. Mets null seulement si tu ne peux vraiment pas estimer.\n${JSON.stringify(wine)}` }],
+    }, { signal });
+    return readJson(res, 'Estimation impossible.');
   } catch (e) {
     throw new Error(friendly(e));
   }
